@@ -51,9 +51,13 @@ def ecdf(data):
 def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
 
 
-    acq_path = local_exp + "acquisition\\"
-    base_pth = acq_path + "bins\\"
-    save_pth = acq_path + "bead_registration\\"
+    # Paths: were Windows "\\" strings (on macOS/Linux these made files with
+    # backslashes in their names). Folder strings keep a trailing separator so
+    # the "folder + name" lines below still work on every platform.
+    local_exp = os.path.join(os.path.normpath(local_exp), "")
+    acq_path = os.path.join(local_exp, "acquisition", "")
+    base_pth = os.path.join(acq_path, "bins", "")
+    save_pth = os.path.join(acq_path, "bead_registration", "")
 
      
     # Read in parameters from yaml file 
@@ -91,13 +95,20 @@ def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
     if numbeadmov <=1:
         sys.exit()
 
-    track_file_nms1 = list(pathlib.Path(base_pth).glob(r"Regbead_1_*750mlist.hdf5"))
-    track_file_nms2 = list(pathlib.Path(base_pth).glob(r"Regbead_1_*IR647mlist.hdf5"))
-    track_file_nms3 = list(pathlib.Path(base_pth).glob(r"Regbead_1_*Vis647mlist.hdf5"))
-    track_file_nms4 = list(pathlib.Path(base_pth).glob(r"Regbead_1_*561mlist.hdf5"))
-    track_file_nms5 = list(pathlib.Path(base_pth).glob(r"Regbead_1_*488mlist.hdf5"))
+    track_file_nms1 = sorted(pathlib.Path(base_pth).glob(r"Regbead_1_*750mlist.hdf5"))
+    track_file_nms2 = sorted(pathlib.Path(base_pth).glob(r"Regbead_1_*IR647mlist.hdf5"))
+    track_file_nms3 = sorted(pathlib.Path(base_pth).glob(r"Regbead_1_*Vis647mlist.hdf5"))
+    track_file_nms4 = sorted(pathlib.Path(base_pth).glob(r"Regbead_1_*561mlist.hdf5"))
+    track_file_nms5 = sorted(pathlib.Path(base_pth).glob(r"Regbead_1_*488mlist.hdf5"))
 
         
+    # The five lists are indexed together (file k of each list must be the
+    # same bead movie), so they are sorted above; glob order is not guaranteed.
+    if not track_file_nms1 or not (len(track_file_nms1) == len(track_file_nms2) == len(track_file_nms3)
+                                   == len(track_file_nms4) == len(track_file_nms5)):
+        raise RuntimeError("Bead fits missing or incomplete in " + base_pth +
+                           " (need Regbead_1_*_{750,IR647,Vis647,561,488}mlist.hdf5)")
+
     for p in range(1, 5):
         if p == 1:
             length = 1;
@@ -393,6 +404,16 @@ def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
         
         print("End of p loop: " + str(p))
 
+    # Save the final transforms and matched bead counts so the warp can be
+    # checked on held-out beads (analysis_scripts/bead_warp_check.py).
+    np.savez(save_pth + 'bead_warp_tforms.npz',
+             tform_750_2_647=tform_750_2_647.params,
+             tform_561_2_647=tform_561_2_647.params,
+             tform_488_2_647=tform_488_2_647.params,
+             n_750=len(set750_1_points), n_561=len(set561_1_points), n_488=len(set488_1_points),
+             cdf90_750_nm=cdf90_750, cdf90_561_nm=cdf90_561, cdf90_488_nm=cdf90_488,
+             scale=scale, nm_per_pix=nm_per_pix)
+
     #plot deviations due to chromatic abberation
     fac = 20
 
@@ -494,7 +515,7 @@ def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
     # arg1 = "C:\\Users\\Colenso\\Desktop\\GUI_XY_test\\";
     # local_exp =  arg1;
     rel_conv_ints = '1111'; #%rel_conv_ints will be used to rescale the pixel intensities for different channels. 
-    analysisfolder = local_exp + "analysis/";
+    analysisfolder = os.path.join(local_exp, "analysis", "");
     ISanalysisfolder = analysisfolder + "individual_sections/";
 
     '''
@@ -520,6 +541,8 @@ def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
 
     fileExt = r"0*"
     slices=len(list(pathlib.Path(ISanalysisfolder).glob(fileExt)));
+    for folder in (mergeconv, mergestorm, convAlignonly, mergeconv488561):
+        os.makedirs(folder, exist_ok=True)
     ##slices = 1
 
     '''
@@ -718,6 +741,8 @@ def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
         
         output_storm750 = dftregistration(np.fft.fft2(im_conv750adj), np.fft.fft2(im_storm750), 1);
         print("Finished dftregistration")
+        print("STORM to conv drift [row, col] in pixels (15.5 nm at scale 10): 488", output_storm488[1:],
+              "561", output_storm561[1:], "647", output_storm647[1:], "750", output_storm750[1:])
 
         '''
         xform647 = [ 1  0  0
@@ -781,22 +806,31 @@ def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
         cols =len(im_conv488[0,:]);
         tmp_trans = tform_488_2_647.params;
         M1 = np.float32([tmp_trans[0,:],tmp_trans[1,:]]);
-        transposeim_conv488 = np.transpose(im_conv488);
-        im_conv488_warp= cv2.warpAffine(transposeim_conv488,M1,(cols,rows));
+        # Port fix: the lab's Python port warped the transposed conv image, which
+        # swaps x and y of the bead transform (bead x is the image column). The
+        # MATLAB original (imtransform) and the STORM path below warp the image
+        # as is; do the same. See tests/test_xy_alignment_port.py and PORTING_LOG.md.
+        im_conv488_warp= cv2.warpAffine(im_conv488,M1,(cols,rows));
 
         rows=len(im_conv561[:,0]);
         cols =len(im_conv561[0,:]);
         tmp_trans = tform_561_2_647.params;
         M1 = np.float32([tmp_trans[0,:],tmp_trans[1,:]]);
-        transposeim_conv561 = np.transpose(im_conv561);
-        im_conv561_warp= cv2.warpAffine(transposeim_conv561,M1,(cols,rows));   
+        # Port fix: the lab's Python port warped the transposed conv image, which
+        # swaps x and y of the bead transform (bead x is the image column). The
+        # MATLAB original (imtransform) and the STORM path below warp the image
+        # as is; do the same. See tests/test_xy_alignment_port.py and PORTING_LOG.md.
+        im_conv561_warp= cv2.warpAffine(im_conv561,M1,(cols,rows));   
         
         rows=len(im_conv750[:,0]);
         cols =len(im_conv750[0,:]);
         tmp_trans = tform_750_2_647.params;
         M1 = np.float32([tmp_trans[0,:],tmp_trans[1,:]]);
-        transposeim_conv750 = np.transpose(im_conv750);
-        im_conv750_warp= cv2.warpAffine(transposeim_conv750,M1,(cols,rows));      
+        # Port fix: the lab's Python port warped the transposed conv image, which
+        # swaps x and y of the bead transform (bead x is the image column). The
+        # MATLAB original (imtransform) and the STORM path below warp the image
+        # as is; do the same. See tests/test_xy_alignment_port.py and PORTING_LOG.md.
+        im_conv750_warp= cv2.warpAffine(im_conv750,M1,(cols,rows));      
         
         '''
         [im.storm488_warp] = imtransform(imreg.storm488, tform_488_2_647,'XData',[1 imagesize(2)],'YData',[1 imagesize(1)]);
@@ -838,11 +872,11 @@ def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
         Last step before write to image files 
         '''
 
-        im_conv488_warp_t = np.transpose(im_conv488_warp);
+        im_conv488_warp_t = im_conv488_warp;  # no transpose back (see port fix above)
         #im_conv488_warp_w = im_conv488_warp_t.astype(np.float32);
         im_conv488_warp_w = (im_conv488_warp_t*255.999).astype(np.uint8);
         
-        im_conv561_warp_t = np.transpose(im_conv561_warp);
+        im_conv561_warp_t = im_conv561_warp;  # no transpose back (see port fix above)
         #im_conv561_warp_w = im_conv561_warp_t.astype(np.float32);  
         im_conv561_warp_w = (im_conv561_warp_t*255.999).astype(np.uint8);
         
@@ -850,7 +884,7 @@ def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
         #im_conv647_w      = im_conv647_t.astype(np.float32);
         im_conv647_w = (im_conv647_t*255.999).astype(np.uint8);
         
-        im_conv750_warp_t = np.transpose(im_conv750_warp);
+        im_conv750_warp_t = im_conv750_warp;  # no transpose back (see port fix above)
         #im_conv750_warp_w = im_conv750_warp_t.astype(np.float32);
         im_conv750_warp_w = (im_conv750_warp_t*255.999).astype(np.uint8);
 
@@ -858,6 +892,10 @@ def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
         imsave(filenameout_convVis561,im_conv561_warp_w);
         imsave(filenameout_convVis647,im_conv647_w);
         imsave(filenameout_convIR750, im_conv750_warp_w);
+        # MATLAB also wrote the alignment channel's warped conv image to
+        # unaligned/conv_<channel>/ (imwrite(im.conv561_warp, filenameout.conv561only));
+        # the Python port built this file name but never wrote it.
+        imsave(filenameout_convAlignonly, im_conv561_warp_w if alignment_channel == 561 else im_conv488_warp_w);
       
         '''
         imwrite(imreg.storm647, filenameout.storm647);
@@ -925,7 +963,10 @@ def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
         #im_storm_rgb = (np.dstack((imreg_storm647_w,im_storm750_warp_w,im_storm488_warp_w,im_storm561_warp_w)) * 255.999) .astype(np.uint8)
         #imsave(filenameout_stormmerge, im_storm_rgb);
 
-        im_storm_rgb = np.stack((im_storm647, im_storm750_warp_w, im_storm488_warp_w, im_storm561_warp_w), axis=2)
+        # Port fix: the lab code stacked the float 0-1 im_storm647 here, which the
+        # uint8 cast turned into an almost black red channel. MATLAB used
+        # imreg.storm647 (the drift corrected image), as the separate 647 file does.
+        im_storm_rgb = np.stack((imreg_storm647_w, im_storm750_warp_w, im_storm488_warp_w, im_storm561_warp_w), axis=2)
         Image.fromarray(im_storm_rgb.astype(np.uint8)).save(filenameout_stormmerge)
         
         '''
@@ -934,6 +975,16 @@ def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
         '''
         
         print('Finished writing all images for loop #' + str(slice).zfill(4)); 
+
+        # Free the 8960x8960 float images before the next section (each is
+        # about 640 MB; keeping two sections alive needs over 20 GB).
+        del im_conv488, im_conv561, im_conv647, im_convIR647, im_conv750
+        del im_conv488adj, im_conv561adj, im_conv647adj, im_convIR647adj, im_conv750adj
+        del im_storm488, im_storm561, im_storm647, im_storm750
+        del imreg_storm488, imreg_storm561, imreg_storm647, imreg_storm750
+        del im_conv488_warp, im_conv561_warp, im_conv750_warp
+        del im_storm488_warp, im_storm561_warp, im_storm750_warp
+        del transposeim_storm488, transposeim_storm561, transposeim_storm647, transposeim_storm750
 
     print('image_chrom_align complete');  
     

@@ -84,6 +84,15 @@ def test_movie_index_matches_exact_number(tmp_path):
     assert len(find_test_movies(str(acq), "647", -1)) == 3
 
 
+def test_three_digit_lab_names(tmp_path):
+    # The lab's real data set names movies 647storm_000.dax, not 647storm_00.dax.
+    for name in ["647storm_000.dax", "647storm_001.dax", "647storm_010.dax", "561storm_000.dax"]:
+        (tmp_path / name).write_bytes(b"")
+    assert [os.path.basename(m) for m in find_test_movies(str(tmp_path), "647", 0)] == ["647storm_000.dax"]
+    assert [os.path.basename(m) for m in find_test_movies(str(tmp_path), "647", 10)] == ["647storm_010.dax"]
+    assert len(find_test_movies(str(tmp_path), "647", -1)) == 3
+
+
 def test_no_matching_movie_is_an_error(exp):
     with pytest.raises(pu.PipelineError, match="No movies to fit"):
         fitting_params(exp, 2, ["647"], 7, log=quiet([]))

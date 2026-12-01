@@ -17,7 +17,7 @@ QUICK_START = """
 <h3>STORMpro quick start</h3>
 <ol>
 <li><b>Experiment folder</b>: choose the folder that contains <code>acquisition/</code>
-(the .dax movies, named like <code>647storm_00.dax</code>) and <code>XMLs/</code>
+(the .dax movies, named like <code>647storm_000.dax</code>) and <code>XMLs/</code>
 (one fitting parameter file per channel, like <code>647.xml</code>).</li>
 <li><b>Channels</b>: tick the STORM channels to fit.
 <i>Parallel jobs</i> is how many movies are fitted at the same time.</li>
@@ -59,7 +59,7 @@ TOOLTIPS = {
     "a_checkBox488": "Use 488 (WGA) as the alignment channel for XY and Z alignment.",
     "proc_spin_box": "How many movies are fitted at the same time. More is faster but uses more memory.",
     "test_params_btn": "Edit the fitting parameters (XML files) for the test fit.",
-    "fit_frame_select": "Movie number to test, e.g. 3 for 647storm_03.dax. -1 tests every movie.",
+    "fit_frame_select": "Movie number to test, e.g. 3 for 647storm_003.dax. -1 tests every movie.",
     "fit_btn": "Fit one movie per selected channel with the current XML parameters and show the result.",
     "frame_rg_btn": "Set the frame ranges used for the full analysis.",
     "multifit_btn": "Fit selected STORM channels and bead movies into a new results folder.",

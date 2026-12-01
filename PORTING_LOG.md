@@ -189,3 +189,99 @@ Run `python main.py` with the virtual environment active. The app and tests no l
 - The settings dialogs only save fields that changed. They stage edits before replacing XML files and disable the settings entry points during fitting.
 - Batch Fit replaces Full Analysis in the GUI. Legacy alignment scripts remain unverified and are not called by the application. Verify both alignment channels and update the Fiji launcher and wait handling before re-enabling alignment.
 - Fit only with trusted XML and calibration files; the inherited calibration loader is not a sandbox.
+
+## XY alignment on real data
+
+Ran `xy_align` end to end on a disposable APFS clone of the lab test set
+(`~/storm-data/xy-work`, 2 sections, 896x896 sCMOS, lab `stormtiffs/` for all four
+channels, alignment channel 561). No MATLAB or Fiji. Bead fits: all 32 `Regbead_*`
+movies x 5 bead XMLs with `fit_cmd`/`run_jobs` (6 processes, 96 s). XY alignment
+took 2.5 to 4 minutes; peak RSS 10 GB, macOS "peak memory footprint" 22.7 GB.
+
+Run: `python -m analysis_scripts.XY_alignment EXPERIMENT 561`, then
+`python -m analysis_scripts.bead_warp_check EXPERIMENT` for held-out bead residuals.
+The GUI still does not offer alignment.
+
+### What changed
+
+| Where | Problem | Fix |
+|------|---------|-----|
+| XY_alignment, bead_processing, combined_matlab_conversion | Paths joined with Windows `\\`; on macOS this made files named `analysis\individual_sections\...` | `os.path.join` |
+| XY_alignment | Fiji macro `storm_save_out.py` at a hardcoded `C:\Users\Vatsal\Fiji.app` | Python `storm_export.storm_save_out`: ImageJ 16-bit conversion, Enhance Contrast saturated=0.3 (0.15% each end, exact 16-bit histogram), Apply LUT; same output names `for_matlab/<ch>storm_NNN.tiff` |
+| macro / XY_alignment | Macro opened `storm_NN` (2 digits); real data is `storm_000`. Conv tifs were looked up with `%03d` | STORM tiffs found by 3 digits, then 2, then any padding; sections come from the `Conv_NNN.dax` names |
+| XY_alignment | `unalinged` typo for 488 | Fixed |
+| bead_processing | FFC frames hardcoded 9/4/1 instead of config; frame 9 is a dark frame in this data | `frame_561/647/750` from the config |
+| bead_processing | `VisFFC_*.dax` glob matched nothing, so FFC scaling used the Conv percentiles | `FFC_*.dax`, as XY_alignment already did |
+| bead_processing, XY_alignment | Assumed exactly 9 FFC movies; `647ffc_` lowercase only worked on case-insensitive disks | FFC numbers from the files; `647FFC_` |
+| all | Pillow 13 rejects `Image.fromarray(uint16, 'I;16')` | Mode argument dropped (same result) |
+| combined_matlab_conversion | **Conv images were warped transposed**, swapping x and y of the bead transform (bead x is the image column; MATLAB and the STORM path were right). On this data that misplaced conv 561 by about 64 nm, 488 by 85 nm, 750 by 23 nm | Warp untransposed; regression test fails on the old code by 11 px (170 nm) |
+| combined_matlab_conversion | Red (647) channel of `storm_merged` used the float 0 to 1 image cast to uint8, so it was almost black | Use the drift corrected 647 image, as MATLAB did |
+| combined_matlab_conversion | Bead fit lists were indexed together but globbed unsorted; `unaligned/conv_<ch>` image never written | Sorted, error if lists differ; write it as MATLAB did |
+| combined_matlab_conversion | Two sections of 8960x8960 float images stayed in memory | Free per section; save final transforms to `bead_registration/bead_warp_tforms.npz`; log STORM drift |
+
+### Results
+
+Warp built from Regbead_1 (16 movies), checked on Regbead_2 (16 movies, a field about
+1 mm away), matched with the lab's `corr_mols` at a 155 nm radius. Distances between
+matched bead localizations:
+
+| Pair | Matched (Regbead_2) | Before median / 90% | After median / 90% |
+|------|------|------|------|
+| 750 -> 647 | 16534 | 42 / 76 nm | 8.5 / 32 nm |
+| 561 -> 647 | 9166 | 66 / 103 nm | 9.0 / 22 nm |
+| 488 -> 647 | 9164 | 85 / 129 nm | 13.0 / 47 nm |
+
+The lab's own printout ("90% of beads aligned to 12.6 / 12.8 / 13.6 nm", 12422 / 8270
+/ 6912 beads) is on the training beads with a 15.5 nm match radius, so it cannot exceed
+15.5 nm; use the held-out numbers. The transforms are close to pure shifts with a small
+scale (750: 1.0008, 561: 0.9988, 488: 0.9985).
+
+STORM to conv drift found by `dftregistration`: 0.5 to 1 um per channel. After
+alignment, the STORM image and the conv image of the same channel agree within
+0.4 to 7.7 px (6 to 119 nm, phase correlation at 62 nm sampling); 5 of 8 within 2 px.
+All 16 aligned images and both merges are 8960x8960 uint8 with sane ranges. Previews in
+`~/storm-data/xy-work/review/`: 647 STORM clusters sit on their conv 647 spots; the
+4-colour merges show cell bodies (561), a vessel and fibres (488) and dense puncta
+(647/750) with no edge bands or wraparound.
+
+Tests: `tests/test_xy_alignment_port.py` (15 tests, about 1 s): name handling, the
+ImageJ contrast steps, `storm_save_out`, `xy_align` on a tiny synthetic experiment in a
+folder with spaces (2 and 3 digit names), and a synthetic bead warp check.
+
+### Not verified
+
+- `storm_save_out` follows the ImageJ 1.54 source; not compared with a real Fiji run.
+  Older ImageJ used a 256 bin histogram: on this 647 image it would not stretch at all
+  (upper limit 0.65 vs a bin width of 0.68), so results depend on the lab's Fiji version.
+- No lab reference output to compare against. Conv channels carry different labels, so
+  conv to conv alignment can only be judged through the beads.
+- 488 as alignment channel was not run. The Python code only changes folder names; the
+  MATLAB 488 variant also skipped the 488 STORM image and used `dftregistration`
+  upsampling 100.
+
+### Questions for Dr. Speer
+
+1. Frames: Conv/FFC movies are 4 blocks of 3 frames with the first frame of each block
+   dark, so frames 1/4/7/10 (config) look right. In FFC_0, frame 7 (561) is about 3x
+   dimmer than frame 8. Should FFC use the second frame of each block? Is the order
+   750, 647, 561, 488?
+2. Which channel is the conv-only alignment channel (561 or 488)? MATLAB skipped STORM
+   for it, but this data set has STORM images for all four channels.
+3. Did the Fiji step do anything besides contrast, and which Fiji version did the lab use?
+4. The 750 conv frame saturates (99.999th percentile = 65535). Expected?
+5. `storm_merged/*.tif` is saved as RGBA with 561 as the alpha channel, so most viewers
+   show it as transparent. Should the merge be RGB, or written another way?
+
+## Fitting on real data (2026-11-30)
+
+Data: Dr. Speer's STORM_test_data_set from UMD Box. On the Mac: all sidecars, XMLs, stormtiffs, the bead, Conv and FFC movies, and 647storm_000.dax (6000 frames, 896 x 896). The other 7 STORM movies (about 81 GB) were not downloaded.
+
+- Movie discovery already handled the lab's 3-digit names (647storm_000.dax). Added `test_three_digit_lab_names` and changed the help text examples to 3 digits.
+- Test Fit, 647storm_000, frames 350 to 450 with the lab's 647.xml and calib_896x896.npy: 7,930 tracks in 24 s.
+- Batch Fit, 647 only, 8 jobs: 1 STORM fit and 160 bead fits in 12 min. 560,977 localizations, 192,475 tracks.
+- `tools/compare_render.py` compares our render with the lab's `stormtiffs/647storm_000_mlist.tiff` (same renderer, scale 10, sigma 0.5): shift 0.0 px, Pearson 0.979 at 15.5 nm pixels and 0.993 at camera pixels. Side by side, the same structures appear in the same places.
+- Difference: our image has 1.20x the lab's total intensity (about 192k tracks vs about 160k implied for the lab). 99.9% of the lab's intensity falls where ours is nonzero, so the lab image looks like a subset of ours. Keeping only frames before 4125 matches the count but not better (Pearson 0.950), so it is not a simple frame cutoff. Likely the lab's tiff was made with different settings (threshold, frame range or a later filter) than the 647.xml in this folder. Question F1 below.
+
+### Questions for Dr. Speer (fitting)
+
+F1. Our 647storm_000 render has about 20% more localizations than the lab's stormtiff, with the same structures. Was the lab's image made with this exact 647.xml (threshold 24, frames 350 to 6000), or with other settings or a filter afterward?

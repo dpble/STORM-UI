@@ -15,15 +15,20 @@ import time
 
 import yaml 
 
+from .storm_export import section_index
+
 # where are your data?
 
 
 def run_bead_processing(expfolder): 
 
     #expfolder = "Z:\\Chenghang\\chenghaz007_1.31.2019\\"
-    fijifolder = "C:\\Users\\Chenghang\\Fiji.app\\macros\\"
-
-    acq_folder = os.path.normpath(expfolder) + "\\acquisition\\"
+    # Paths: the lab code joined Windows "\\" strings, which on macOS/Linux made
+    # files with backslashes in their names. acq_folder now ends with the
+    # platform separator so the existing "acq_folder + name" lines still work.
+    # (An unused hardcoded Fiji folder was removed here.)
+    acq_folder = os.path.join(os.path.normpath(expfolder), "acquisition", "")
+    distcorr_folder = os.path.join(acq_folder, "distcorr")
 
     # Read in parameters from yaml file 
     with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'configs', 'bead_analysis_params.yml')) as f:
@@ -39,11 +44,15 @@ def run_bead_processing(expfolder):
     frame_488 = config['frame_488']
 
 
-    print(acq_folder, acq_folder + "distcorr\\")
+    print(acq_folder, distcorr_folder)
     if not os.path.exists(acq_folder + "avg561ffc.tif"):
 
-        if not os.path.isdir(acq_folder + "distcorr\\"):
-            os.mkdir(acq_folder + "distcorr\\")
+        if not os.path.isdir(distcorr_folder):
+            os.mkdir(distcorr_folder)
+
+        # FFC movie numbers (FFC_0 ... FFC_8 in the lab data). The lab code
+        # assumed exactly 9 (range(9)); use the movies that are present.
+        ffc_ids = sorted(section_index(f) for f in glob.glob(acq_folder + "FFC_*.dax"))
 
         # determine the 99th percentile of intensity values for all pixels in the conventional images
 
@@ -103,7 +112,10 @@ def run_bead_processing(expfolder):
         # determine the 99th percentile of intensity values for all pixels in the ffc images
 
         # find all the VisFFC movies
-        VisFFC_files = glob.glob(acq_folder + 'VisFFC_' + '*.dax')
+        # The lab code globbed 'VisFFC_*.dax', which matches nothing in current
+        # acquisitions (movies are FFC_N.dax), so the Conv percentiles leaked into
+        # rel_ffc_ints. XY_alignment.py already uses 'FFC_'; do the same here.
+        VisFFC_files = glob.glob(acq_folder + 'FFC_' + '*.dax')
         print(VisFFC_files)
         if len(VisFFC_files)>0:
             cnt = 0
@@ -167,7 +179,7 @@ def run_bead_processing(expfolder):
                 image = numpy.floor_divide(image,int(rel_ffc_ints[0]))
                 #print (int(rel_ffc_ints[0]), " is the 488 ffc mean ")
         # generate image and convert to grayscale
-                pilimage = Image.fromarray(image,'I;16')
+                pilimage = Image.fromarray(image)  # uint16 -> 'I;16'; Pillow 13 rejects mode='I;16' here
                 pilimage = pilimage.convert('L')
                # pilimage = pilimage.rotate(-90)
                # pilimage = pilimage.transpose(Image.FLIP_LEFT_RIGHT)
@@ -176,11 +188,12 @@ def run_bead_processing(expfolder):
                 pilimage.save(acq_folder + "488" + name[:-4] + ".tif")
                 
         # load 561 FFC images 
-                image = dax_file.loadAFrame(9).astype(numpy.uint16) # FRAME 59
+                # was hardcoded frame 9; in this acquisition frame 9 is a dark frame
+                image = dax_file.loadAFrame(frame_561).astype(numpy.uint16) # FRAME 59
         # normalize histogram
                 image = numpy.floor_divide(image,int(rel_ffc_ints[1]))
         # generate image and convert to grayscale
-                pilimage = Image.fromarray(image,'I;16')
+                pilimage = Image.fromarray(image)  # uint16 -> 'I;16'; Pillow 13 rejects mode='I;16' here
                 pilimage = pilimage.convert('L')
                # pilimage = pilimage.rotate(-90)
                 #pilimage = pilimage.transpose(Image.FLIP_LEFT_RIGHT)
@@ -189,11 +202,11 @@ def run_bead_processing(expfolder):
                 pilimage.save(acq_folder + "561" + name[:-4] + ".tif")
 
         # load 647 FFC images 
-                image = dax_file.loadAFrame(4).astype(numpy.uint16) # FRAME 39
+                image = dax_file.loadAFrame(frame_647).astype(numpy.uint16) # FRAME 39 (was hardcoded 4)
         # normalize histogram
                 image = numpy.floor_divide(image,int(rel_ffc_ints[2]))
         # generate image and convert to grayscale
-                pilimage = Image.fromarray(image,'I;16')
+                pilimage = Image.fromarray(image)  # uint16 -> 'I;16'; Pillow 13 rejects mode='I;16' here
                 pilimage = pilimage.convert('L')
                 #pilimage = pilimage.rotate(-90)
                 #pilimage = pilimage.transpose(Image.FLIP_LEFT_RIGHT)
@@ -202,16 +215,16 @@ def run_bead_processing(expfolder):
                 pilimage.save(acq_folder + "647" + name[:-4] + ".tif")
 
             # generate average FFC images from stack
-            shape = (896, 896, 1) 
+            shape = (config['shape_h'], config['shape_w'], 1)  # was hardcoded (896, 896, 1)
             
         # set FFC image range
-            for i in range(9):
+            for n, i in enumerate(ffc_ids):
         # load image data as array and resize
                 im = Image.open(acq_folder + '488FFC_' + str(i) + '.tif')
                 imnp = numpy.array(im)
                 print(imnp.shape)
                 imnp = numpy.reshape(imnp,shape)
-                if i == 0:
+                if n == 0:
                     imstack = imnp
                 else:  
                     imstack = numpy.concatenate((imstack, imnp), axis=2)
@@ -230,12 +243,12 @@ def run_bead_processing(expfolder):
             pilimage.save(acq_folder + "avg488ffc.tif")
 
         # set FFC image range     
-            for i in range(9):
+            for n, i in enumerate(ffc_ids):
                 # load image data as array and resize
                 im = Image.open(acq_folder + '561FFC_' + str(i) + '.tif')
                 imnp = numpy.array(im)
                 imnp = numpy.reshape(imnp,shape)
-                if i == 0:
+                if n == 0:
                     imstack = imnp
                 else:  
                     imstack = numpy.concatenate((imstack, imnp), axis=2)
@@ -254,12 +267,12 @@ def run_bead_processing(expfolder):
             pilimage.save(acq_folder + "avg561ffc.tif")
 
         # set FFC image range     
-            for i in range(9):
+            for n, i in enumerate(ffc_ids):
         # load image data as array and resize
                 im = Image.open(acq_folder + '647FFC_' + str(i) + '.tif')
                 imnp = numpy.array(im)
                 imnp = numpy.reshape(imnp,shape)
-                if i == 0:
+                if n == 0:
                     imstack = imnp
                 else:  
                     imstack = numpy.concatenate((imstack, imnp), axis=2)
@@ -284,11 +297,11 @@ def run_bead_processing(expfolder):
             for file in IRFFC_files:
         # load 750 FFC images 
                 dax_file = daxspereader.inferReader(file)
-                image = dax_file.loadAFrame(1).astype(numpy.uint16)
+                image = dax_file.loadAFrame(frame_750).astype(numpy.uint16)  # was hardcoded 1
         # normalize histogram
                 image = numpy.floor_divide(image,int(rel_ffc_ints[4]))
         # generate image and convert to 8bit grayscale
-                pilimage = Image.fromarray(image,'I;16')
+                pilimage = Image.fromarray(image)  # uint16 -> 'I;16'; Pillow 13 rejects mode='I;16' here
                 pilimage = pilimage.convert('L')
               #  pilimage = pilimage.rotate(-90)
                # pilimage = pilimage.transpose(Image.FLIP_LEFT_RIGHT)
@@ -297,12 +310,12 @@ def run_bead_processing(expfolder):
                 pilimage.save(acq_folder + "750" + name[:-4] + ".tif")
 
         # set FFC image range    
-            for i in range(9):
+            for n, i in enumerate(ffc_ids):
         # load image data as array and resize
                 im = Image.open(acq_folder + '647FFC_' + str(i) + '.tif')
                 imnp = numpy.array(im)
                 imnp = numpy.reshape(imnp,shape)
-                if i == 0:
+                if n == 0:
                     imstack = imnp
                 else:  
                     imstack = numpy.concatenate((imstack, imnp), axis=2)
@@ -321,12 +334,12 @@ def run_bead_processing(expfolder):
             pilimage.save(acq_folder + "avgIR647ffc.tif")
 
         # set FFC image range    
-            for i in range(9):
+            for n, i in enumerate(ffc_ids):
         # load image data as array and resize
                 im = Image.open(acq_folder + '750FFC_' + str(i) + '.tif')
                 imnp = numpy.array(im)
                 imnp = numpy.reshape(imnp,shape)
-                if i == 0:
+                if n == 0:
                     imstack = imnp
                 else:  
                     imstack = numpy.concatenate((imstack, imnp), axis=2)
@@ -348,20 +361,20 @@ def run_bead_processing(expfolder):
 
         # find the IRFFC dax movies
         files = glob.glob(acq_folder + "IRffc*.dax")
-        for i in range(9):
+        for i in ffc_ids:
             if len(files)>0:
-                im = Image.open(acq_folder + '647ffc_' + str(i) + '.tif')
+                im = Image.open(acq_folder + '647FFC_' + str(i) + '.tif')  # was '647ffc_' (only worked on case-insensitive disks)
                 imnp = numpy.array(im)*ffcIR647mean
                 corr = numpy.array(imnp/ffcIR647np)
             else:
-                im = Image.open(acq_folder + '647ffc_' + str(i) + '.tif')            
+                im = Image.open(acq_folder + '647FFC_' + str(i) + '.tif')  # was '647ffc_' (only worked on case-insensitive disks)            
                 imnp = numpy.array(im)*ffcVis647mean
                 corr = numpy.array(imnp/ffcVis647np)
             pilimage = Image.fromarray(corr)
             pilimage = pilimage.resize(scaled_shape,Image.BILINEAR)
             pilimage = pilimage.convert('L')
             pilimage = ImageOps.autocontrast(pilimage,cutoff=0)
-            pilimage.save(acq_folder + 'distcorr/647ffc_' + "%02d" % i + '.tif')
+            pilimage.save(os.path.join(distcorr_folder, '647ffc_' + "%02d" % i + '.tif'))
 
     # perform lens distortion correction
 
