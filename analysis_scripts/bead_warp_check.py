@@ -12,6 +12,7 @@ Usage: python -m analysis_scripts.bead_warp_check EXPERIMENT [--prefix Regbead_2
 import argparse
 import json
 import os
+import re
 import sys
 
 import h5py
@@ -35,13 +36,19 @@ def load_xy(path, frame, scale):
         return np.column_stack([group["x"][:], group["y"][:]]) * scale
 
 
+def bead_movies(names, prefix):
+    """Movie stems (prefix plus number, any digit count: Regbead_2_00 or Regbead_2_000)
+    that have bead fits among the file names."""
+    stem = re.compile(re.escape(prefix) + r"\d+(?=_[A-Za-z0-9]+mlist\.hdf5$)")
+    return sorted({m.group(0) for m in map(stem.match, names) if m})
+
+
 def check(experiment, prefix="Regbead_2_", radius_px=1.0):
     bins = os.path.join(experiment, "acquisition", "bins")
     saved = np.load(os.path.join(experiment, "acquisition", "bead_registration", "bead_warp_tforms.npz"))
     scale = float(saved["scale"])
     nm_per_unit = float(saved["nm_per_pix"])  # 155 nm / scale
-    movies = sorted({name[:len(prefix) + 2] for name in os.listdir(bins)
-                     if name.startswith(prefix) and name.endswith("mlist.hdf5")})
+    movies = bead_movies(os.listdir(bins), prefix)
     results = {}
     for name, moving, mframe, ref, rframe, key in PAIRS:
         tform = SimilarityTransform(matrix=saved[key])

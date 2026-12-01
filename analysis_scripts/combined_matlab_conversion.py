@@ -92,8 +92,9 @@ def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
     fileExt = r"*.dax"
     numbeadmov=len(list(pathlib.Path(acq_path).glob(fileExt)))
 
+    # Was sys.exit(), which ended the whole program with status 0 (looked like success).
     if numbeadmov <=1:
-        sys.exit()
+        raise RuntimeError("Need bead movies in " + acq_path + " to build the bead warp")
 
     track_file_nms1 = sorted(pathlib.Path(base_pth).glob(r"Regbead_1_*750mlist.hdf5"))
     track_file_nms2 = sorted(pathlib.Path(base_pth).glob(r"Regbead_1_*IR647mlist.hdf5"))
@@ -874,19 +875,20 @@ def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
 
         im_conv488_warp_t = im_conv488_warp;  # no transpose back (see port fix above)
         #im_conv488_warp_w = im_conv488_warp_t.astype(np.float32);
-        im_conv488_warp_w = (im_conv488_warp_t*255.999).astype(np.uint8);
+        # Clip to 0..1 first: bicubic resizing can dip just below 0, which would wrap to 255.
+        im_conv488_warp_w = (np.clip(im_conv488_warp_t, 0, 1)*255.999).astype(np.uint8);
         
         im_conv561_warp_t = im_conv561_warp;  # no transpose back (see port fix above)
         #im_conv561_warp_w = im_conv561_warp_t.astype(np.float32);  
-        im_conv561_warp_w = (im_conv561_warp_t*255.999).astype(np.uint8);
+        im_conv561_warp_w = (np.clip(im_conv561_warp_t, 0, 1)*255.999).astype(np.uint8);
         
         im_conv647_t      = im_conv647;
         #im_conv647_w      = im_conv647_t.astype(np.float32);
-        im_conv647_w = (im_conv647_t*255.999).astype(np.uint8);
+        im_conv647_w = (np.clip(im_conv647_t, 0, 1)*255.999).astype(np.uint8);
         
         im_conv750_warp_t = im_conv750_warp;  # no transpose back (see port fix above)
         #im_conv750_warp_w = im_conv750_warp_t.astype(np.float32);
-        im_conv750_warp_w = (im_conv750_warp_t*255.999).astype(np.uint8);
+        im_conv750_warp_w = (np.clip(im_conv750_warp_t, 0, 1)*255.999).astype(np.uint8);
 
         imsave(filenameout_convVis488,im_conv488_warp_w);
         imsave(filenameout_convVis561,im_conv561_warp_w);
@@ -908,19 +910,19 @@ def gen_bead_warp_and_chrom_align(local_exp, alignment_channel):
 
         imreg_storm647_t = np.transpose(imreg_storm647);
         #imreg_storm647_w = imreg_storm647_t.astype(np.float32);
-        imreg_storm647_w = (imreg_storm647_t*255.999).astype(np.uint8);
+        imreg_storm647_w = (np.clip(imreg_storm647_t, 0, 1)*255.999).astype(np.uint8);
         
         im_storm561_warp_t = im_storm561_warp;
         #im_storm561_warp_w = im_storm561_warp_t.astype(np.float32);
-        im_storm561_warp_w = (im_storm561_warp_t*255.999).astype(np.uint8);
+        im_storm561_warp_w = (np.clip(im_storm561_warp_t, 0, 1)*255.999).astype(np.uint8);
         
         im_storm488_warp_t = im_storm488_warp;
         #im_storm488_warp_w = im_storm488_warp_t.astype(np.float32);
-        im_storm488_warp_w = (im_storm488_warp_t*255.999).astype(np.uint8);
+        im_storm488_warp_w = (np.clip(im_storm488_warp_t, 0, 1)*255.999).astype(np.uint8);
         
         im_storm750_warp_t = im_storm750_warp;
         #im_storm750_warp_w = im_storm750_warp_t.astype(np.float32);
-        im_storm750_warp_w = (im_storm750_warp_t*255.999).astype(np.uint8);
+        im_storm750_warp_w = (np.clip(im_storm750_warp_t, 0, 1)*255.999).astype(np.uint8);
 
         imsave(filenameout_storm647,imreg_storm647_w);
         imsave(filenameout_storm561,im_storm561_warp_w);

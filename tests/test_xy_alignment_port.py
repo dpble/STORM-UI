@@ -7,7 +7,6 @@ Regression tests for the cross-platform XY alignment port (small synthetic data,
 - the conventional image warp uses the same axes as the bead transform
 """
 import os
-from pathlib import Path
 
 import h5py
 import numpy as np
@@ -15,7 +14,6 @@ import pytest
 import tifffile
 import yaml
 
-from analysis_scripts import storm_export
 from analysis_scripts.storm_export import (apply_lut_16bit, conv_sections, enhance_contrast_limits,
                                            find_storm_tiff, imagej_to_16bit, section_index,
                                            storm_contrast_16bit, storm_save_out)

@@ -250,7 +250,6 @@ def test_invalid_start_halts_test_and_batch_before_launch(tmp_path, monkeypatch)
 
 
 def test_unfinished_test_fit_does_not_publish(tmp_path, monkeypatch):
-    from pathlib import Path
     from analysis_scripts import fitting_parameters_evaluation as testfit
     mte.make(str(tmp_path), small=True)
     root = tmp_path / "acquisition" / "test_fits"

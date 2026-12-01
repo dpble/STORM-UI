@@ -36,6 +36,12 @@ and sCMOS calibration (`tools/make_test_experiment.py`), and check fit accuracy
 against ground truth (`tools/accuracy.py`). `MANUAL_TEST.md` is a 10 minute
 hands-on checklist. `PORTING_LOG.md` lists every change and bug fix.
 
+## Validation tools
+
+- `python tools/compare_render.py OURS.tiff LAB.tiff OUT_DIR`: compares a STORM image rendered here with a reference render (shift, correlation, side-by-side PNGs).
+- `python -m analysis_scripts.XY_alignment EXPERIMENT 561`: runs XY alignment from the command line (not in the GUI yet).
+- `python -m analysis_scripts.bead_warp_check EXPERIMENT`: measures the bead warp error on held-out Regbead_2 beads (run XY alignment first).
+
 ## Status
 
 | Step | Status |

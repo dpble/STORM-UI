@@ -56,7 +56,7 @@ Also needed `image_registration` (Adam Ginsburg's package, used by py_dftregistr
 2. z_alignment.py calls `fiji_z_align1_488wga.py`, `fiji_z_align2_488wga.py`, `fiji_z_align3_488wga.py`, but `macros/` only has the `_FullChannel` versions of the 488 scripts and no `fiji_z_align3_488wga.py`. Are the others somewhere?
 3. Fiji path is hardcoded to `C:/Users/Colenso/Fiji.app/ImageJ-win64` with `-Xms50g -Xmx50g`. Is the lab analysis PC still Windows with 64+ GB RAM? (Plan: move path and memory into configs/.)
 4. MATLAB: the MATLAB calls in batch fitting are commented out, and `gen_bead_warp_hcam.py` / `wga_norm_and_thresh.py` look like Python ports of the .m files. Is any MATLAB still run today? Is the bead warp (gen_bead_warp_and_chrom_align) the step that replaced it? (`image_chrom_align_hcam.py` is MATLAB code saved as .py and is not imported anywhere.)
-5. Paths are built with `"\\"` in several scripts (Windows-only). OK to switch to `os.path.join` so it runs on Mac/Linux too?
+5. Paths are built with `"\\"` in several scripts (Windows-only). OK to switch to `os.path.join` so it runs on Mac/Linux too? (Done on 2026-11-30 for the XY alignment scripts, see below. z_alignment.py still uses them.)
 
 6. The `gui/ui/*.ui` Designer files are older than the `gui/*_ui.py` files the app runs (frame box maximums, colors, a removed label). OK to update the .ui files to match, so future Designer edits do not undo those changes?
 
@@ -239,8 +239,8 @@ scale (750: 1.0008, 561: 0.9988, 488: 0.9985).
 STORM to conv drift found by `dftregistration`: 0.5 to 1 um per channel. After
 alignment, the STORM image and the conv image of the same channel agree within
 0.4 to 7.7 px (6 to 119 nm, phase correlation at 62 nm sampling); 5 of 8 within 2 px.
-All 16 aligned images and both merges are 8960x8960 uint8 with sane ranges. Previews in
-`~/storm-data/xy-work/review/`: 647 STORM clusters sit on their conv 647 spots; the
+All 16 aligned images and both merges are 8960x8960 uint8 with sane ranges. Previews (on Samarth's Mac only, in
+`~/storm-data/xy-work/review/`; rerun `python -m analysis_scripts.XY_alignment EXP 561` to make the outputs again): 647 STORM clusters sit on their conv 647 spots; the
 4-colour merges show cell bodies (561), a vessel and fibres (488) and dense puncta
 (647/750) with no edge bands or wraparound.
 
@@ -259,17 +259,17 @@ folder with spaces (2 and 3 digit names), and a synthetic bead warp check.
   MATLAB 488 variant also skipped the 488 STORM image and used `dftregistration`
   upsampling 100.
 
-### Questions for Dr. Speer
+### Questions for Dr. Speer (XY alignment)
 
-1. Frames: Conv/FFC movies are 4 blocks of 3 frames with the first frame of each block
+X1. Frames: Conv/FFC movies are 4 blocks of 3 frames with the first frame of each block
    dark, so frames 1/4/7/10 (config) look right. In FFC_0, frame 7 (561) is about 3x
    dimmer than frame 8. Should FFC use the second frame of each block? Is the order
    750, 647, 561, 488?
-2. Which channel is the conv-only alignment channel (561 or 488)? MATLAB skipped STORM
+X2. Which channel is the conv-only alignment channel (561 or 488)? MATLAB skipped STORM
    for it, but this data set has STORM images for all four channels.
-3. Did the Fiji step do anything besides contrast, and which Fiji version did the lab use?
-4. The 750 conv frame saturates (99.999th percentile = 65535). Expected?
-5. `storm_merged/*.tif` is saved as RGBA with 561 as the alpha channel, so most viewers
+X3. Did the Fiji step do anything besides contrast, and which Fiji version did the lab use?
+X4. The 750 conv frame saturates (99.999th percentile = 65535). Expected?
+X5. `storm_merged/*.tif` is saved as RGBA with 561 as the alpha channel, so most viewers
    show it as transparent. Should the merge be RGB, or written another way?
 
 ## Fitting on real data (2026-11-30)
@@ -285,3 +285,15 @@ Data: Dr. Speer's STORM_test_data_set from UMD Box. On the Mac: all sidecars, XM
 ### Questions for Dr. Speer (fitting)
 
 F1. Our 647storm_000 render has about 20% more localizations than the lab's stormtiff, with the same structures. Was the lab's image made with this exact 647.xml (threshold 24, frames 350 to 6000), or with other settings or a filter afterward?
+
+## Review cleanup (2026-11-30)
+
+Two independent reviews of the real-data commit (alignment math, and repo/tests in a clean checkout) found no blocking issues. Small fixes from their notes:
+
+- `tools/compare_render.py`: works on renders smaller than 1024 px, stops with a clear message on an all-zero image, finds the brightest crop anywhere in the image (the old search skipped the last 768 px), `--scale` and `--pixel-nm` options, and the shift is labelled as the correction that moves ours onto the lab image. Real 647 numbers are unchanged (shift 0, Pearson 0.979 / 0.993, ratio 1.20).
+- `bead_warp_check.py`: movie names are parsed with a regex, so 3-digit bead numbers (Regbead_2_000) work. Real numbers are unchanged (8.55 / 8.97 / 12.98 nm).
+- `combined_matlab_conversion.py`: the old `sys.exit()` (which ended the program with status 0) is now a clear error, and images are clipped to 0..1 before the uint8 cast so small negative values cannot wrap to 255.
+- Removed unused imports. New `tests/test_validation_tools.py` (3 tests).
+- Test counts above (11, 41, 43) are history. Current total: see the end of this section.
+
+Not changed yet, needed before alignment goes back in the GUI: `xy_align` expects channel names like `647storm_` (a bare `647` silently falls back to the conv image), the second stage assumes sections numbered from 0 with no gaps, and cached `for_matlab` and FFC images are reused on a rerun without a warning.
